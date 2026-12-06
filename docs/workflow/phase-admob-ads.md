@@ -113,13 +113,16 @@
   Staged and committed Phase 1A (`src/lib/ai/*`, `expo-secure-store`, AI wiring), Google AdMob integration (`react-native-google-mobile-ads`, `AdBanner`, `src/lib/ads*`), workflow documentation (`AGENTS.md`, `docs/`), and `requirements.md`, pushed to `origin/main`, and initiated an Android `development` profile build on EAS (`--platform android --profile development --non-interactive --no-wait`, keeping iOS excluded until `iosAppId` is provided).
 - **Actions:**
   - [x] Updated workflow documentation before committing
-  - [ ] Stage, commit, and push changes to `origin/main`
-  - [ ] Initiate Android `development` build in EAS (`eas build --profile development --platform android --non-interactive --no-wait`)
+  - [x] Staged, committed (`067a3ac`), and pushed changes (`34 files changed`) to `origin/main`
+  - [x] Initiated Android `development` build in EAS (`a659272f-0655-40f7-8bdf-38d75872e96d`) using `eas build --profile development --platform android --non-interactive --no-wait`
+  - [ ] Wait for EAS cloud build to finish compiling and verify test ads + BYOK secure storage on Android device
 - **Decisions, Scope Boundaries & Missing Requirements:**
   - Built Android only (`--platform android`) because `app.config.ts` does not define `iosAppId` yet.
-  - Kept `.env.local` out of Git (`.gitignore` excludes `.env*.local`).
+  - Kept `.env.local` out of Git (`.gitignore` excludes `.env*.local`). EAS build output confirmed `No environment variables with visibility "Plain text" and "Sensitive" found for the "development" environment on EAS` (`APP_VARIANT` loaded from `eas.json`).
 - **Files Modified:**
   - `docs/workflow/phase-admob-ads.md` (updated)
   - `docs/AI-WORKFLOW.md` (updated)
-- **Tests Performed:** Recording live commit hash and EAS Build ID/URL once commands complete.
-- **Next Recommended Action:** Monitor the EAS Android dev build link, install the APK on your Android device once finished, and verify test AdMob banners + BYOK secure storage.
+- **Tests Performed:**
+  - `git commit` + `git push origin main` → commit `067a3ac` pushed (`c74510f..067a3ac`).
+  - `eas build --profile development --platform android --non-interactive --no-wait` → exited `0`, uploaded `52.4 MB`, queued build `a659272f-0655-40f7-8bdf-38d75872e96d` (`https://expo.dev/accounts/dakstar-org/projects/Nimo/builds/a659272f-0655-40f7-8bdf-38d75872e96d`).
+- **Next Recommended Action:** Open the EAS build link to download and install the dev APK once compilation finishes; add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY` in the EAS Dashboard if needed for cloud sync/features in dev builds.

@@ -1,8 +1,8 @@
 # Nimo — AI Development Workflow Dashboard
 
-**Current Phase:** AdMob Integration — Dev Build Initiated on EAS (Next: Phase 1B)
+**Current Phase:** AdMob Integration — Android Dev Build Queued on EAS (`a659272f`) / Next: Phase 1B
 **Objective:** Integrate Google AdMob (`react-native-google-mobile-ads`) cleanly per `requirements.md` without breaking web builds or cluttering the journaling experience.
-**Last Verified:** 2026-12-06 23:06 IST (Committed & pushed Phase 1A + AdMob code, initiating Android EAS dev build)
+**Last Verified:** 2026-12-06 23:30 IST (Committed `067a3ac` to `origin/main` and queued Android EAS dev build `a659272f-0655-40f7-8bdf-38d75872e96d`)
 
 ---
 
