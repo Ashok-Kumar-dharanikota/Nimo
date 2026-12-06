@@ -24,6 +24,7 @@ import {
   View,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { AdBanner } from '@/components/AdBanner';
 import { CustomModal } from '@/components/ui/CustomModal';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -77,7 +78,7 @@ export function ProfileScreenView() {
     <SafeAreaView className="flex-1">
       <KeyboardAwareScrollView
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: 120 }}
+        contentContainerStyle={{ paddingBottom: 32 }}
         showsVerticalScrollIndicator={false}
       >
         {/* Profile Header */}
@@ -231,6 +232,8 @@ export function ProfileScreenView() {
           </Text>
         </Animated.View>
       </KeyboardAwareScrollView>
+
+      <AdBanner bottomSpacer={22} />
 
       {/* Sign Out Custom Modal */}
       <CustomModal

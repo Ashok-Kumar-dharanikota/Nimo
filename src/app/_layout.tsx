@@ -17,6 +17,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GlobalDialog } from '@/components/GlobalDialog';
 import { db } from '@/db';
 import migrations from '@/db/migrations/migrations';
+import { initializeMobileAds } from '@/lib/ads';
 import { setupExecutorch } from '@/lib/executorch';
 import { PortalHost } from '@rn-primitives/portal';
 import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
@@ -67,6 +68,10 @@ export default function TabLayout() {
   });
 
   const { success, error } = useMigrations(db, migrations);
+
+  useEffect(() => {
+    void initializeMobileAds();
+  }, []);
 
   useEffect(() => {
     if (fontsLoaded && (success || error)) {

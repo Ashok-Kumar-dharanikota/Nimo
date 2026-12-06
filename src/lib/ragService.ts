@@ -1,11 +1,16 @@
 import { OPSQLiteVectorStore } from '@react-native-rag/op-sqlite';
 import { TextEmbeddingsModule, models } from 'react-native-executorch';
 import { MemoryVectorStore, type Embeddings, type QueryResult, type VectorStore } from 'react-native-rag';
+import { resourceCoordinator } from './ai/resourceCoordinator';
 import { setupExecutorch } from './executorch';
+
+const EMBEDDINGS_SLOT_KEY = 'all_minilm_l6_v2';
+const EMBEDDINGS_RAM_MB = 120;
 
 /**
  * Adapter class implementing react-native-rag's `Embeddings` interface
- * powered by react-native-executorch's `TextEmbeddingsModule`.
+ * powered by react-native-executorch's `TextEmbeddingsModule` and coordinated
+ * through `resourceCoordinator` to avoid low-RAM collisions with LLMs.
  */
 export class ExecuTorchEmbeddings implements Embeddings {
   private module: TextEmbeddingsModule | null = null;
@@ -16,25 +21,40 @@ export class ExecuTorchEmbeddings implements Embeddings {
   }
 
   async load(): Promise<this> {
-    if (!this.module) {
-      setupExecutorch();
-      console.log('[RAG] Loading ExecuTorch embeddings model (all-minilm-l6-v2)...');
-      this.module = await TextEmbeddingsModule.fromModelName(this.modelConfig);
-      console.log('[RAG] Embeddings model loaded successfully.');
+    const existing = resourceCoordinator.getLoadedSlot<TextEmbeddingsModule>('embeddings');
+    if (existing && existing.key === EMBEDDINGS_SLOT_KEY) {
+      this.module = existing.instance;
+      return this;
     }
+
+    this.module = await resourceCoordinator.acquireSlot<TextEmbeddingsModule>({
+      slot: 'embeddings',
+      key: EMBEDDINGS_SLOT_KEY,
+      ramMB: EMBEDDINGS_RAM_MB,
+      loader: async () => {
+        setupExecutorch();
+        console.log('[RAG] Loading ExecuTorch embeddings model (all-minilm-l6-v2)...');
+        const loaded = await TextEmbeddingsModule.fromModelName(this.modelConfig);
+        console.log('[RAG] Embeddings model loaded successfully.');
+        return {
+          instance: loaded,
+          dispose: () => {
+            this.module = null;
+            loaded.delete();
+          },
+        };
+      },
+    });
     return this;
   }
 
   async unload(): Promise<void> {
-    if (this.module) {
-      console.log('[RAG] Unloading ExecuTorch embeddings model...');
-      this.module.delete();
-      this.module = null;
-    }
+    await resourceCoordinator.releaseSlot('embeddings');
+    this.module = null;
   }
 
   async embed(text: string): Promise<number[]> {
-    if (!this.module) {
+    if (!this.module || !resourceCoordinator.getLoadedSlot('embeddings')) {
       await this.load();
     }
     const floatArray = await this.module!.forward(text);

@@ -70,7 +70,18 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-asset',
       'expo-image',
       'expo-web-browser',
+      'expo-secure-store',
       'react-native-nitro-google-signin',
+      [
+        'react-native-google-mobile-ads',
+        {
+          androidAppId:
+            process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID ||
+            (isDev
+              ? 'ca-app-pub-3940256099942544~3347511713'
+              : 'ca-app-pub-1976543470005757~YOUR_ANDROID_APP_ID'),
+        },
+      ],
     ],
     experiments: {
       typedRoutes: true,

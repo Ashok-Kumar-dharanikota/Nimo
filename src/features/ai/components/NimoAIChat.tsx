@@ -1,5 +1,14 @@
+import { AdBanner } from '@/components/AdBanner';
 import { useTaskData } from '@/features/home/hooks/useTaskData';
 import { useProfileStore } from '@/features/profile/hooks/useProfileStore';
+import {
+  aiRouter,
+  removeByokKey,
+  saveByokKey,
+  useAIRuntimeStatus,
+  type AIMessage,
+  type AIMode,
+} from '@/lib/ai';
 import { setupExecutorch } from '@/lib/executorch';
 import { ragService } from '@/lib/ragService';
 import { storage } from '@/lib/storage';
@@ -8,15 +17,18 @@ import {
   ArrowLeft,
   Bot,
   Check,
+  CircleStop,
+  Cloud,
   Cpu,
   Download,
+  KeyRound,
   Send,
   Settings,
   Shield,
   Sparkles,
   Star,
   Trash2,
-  CircleStop,
+  Zap,
 } from 'lucide-react-native';
 import * as Device from 'expo-device';
 import * as Haptics from 'expo-haptics';
@@ -30,9 +42,8 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
-import { useLLM } from 'react-native-executorch';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
@@ -53,14 +64,43 @@ import {
   DEMO_CHAT_MESSAGES,
 } from '@/features/home/services/demoMomentsService';
 
-// ─── Quality badge config ────────────────────────────────────────
+interface ChatMessageItem {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 const QUALITY_BADGE: Record<string, { label: string; color: string; bg: string }> = {
   light: { label: 'Lightweight', color: '#566434', bg: '#eef1e4' },
   balanced: { label: 'Balanced', color: '#b5651d', bg: '#f7ede2' },
   best: { label: 'Best Quality', color: '#a3506a', bg: '#f2e7ea' },
 };
 
-// ─── Typing dots animation ───────────────────────────────────────
+const AI_MODE_OPTIONS: {
+  id: AIMode;
+  label: string;
+  subtitle: string;
+  Icon: typeof Cpu;
+}[] = [
+  {
+    id: 'on_device',
+    label: 'On-Device',
+    subtitle: '100% offline & private',
+    Icon: Cpu,
+  },
+  {
+    id: 'cloud_byok',
+    label: 'BYOK',
+    subtitle: 'Your key · Instant',
+    Icon: KeyRound,
+  },
+  {
+    id: 'cloud_managed',
+    label: 'Cloud AI',
+    subtitle: 'Managed · Instant',
+    Icon: Cloud,
+  },
+];
+
 function TypingIndicator() {
   const dot1 = useSharedValue(0);
   const dot2 = useSharedValue(0);
@@ -75,7 +115,7 @@ function TypingIndicator() {
       -1,
       false
     );
-    setTimeout(() => {
+    const t2 = setTimeout(() => {
       dot2.value = withRepeat(
         withSequence(
           withTiming(-4, { duration: 300, easing: Easing.inOut(Easing.ease) }),
@@ -85,7 +125,7 @@ function TypingIndicator() {
         false
       );
     }, 150);
-    setTimeout(() => {
+    const t3 = setTimeout(() => {
       dot3.value = withRepeat(
         withSequence(
           withTiming(-4, { duration: 300, easing: Easing.inOut(Easing.ease) }),
@@ -95,7 +135,12 @@ function TypingIndicator() {
         false
       );
     }, 300);
-  }, []);
+
+    return () => {
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [dot1, dot2, dot3]);
 
   const style1 = useAnimatedStyle(() => ({ transform: [{ translateY: dot1.value }] }));
   const style2 = useAnimatedStyle(() => ({ transform: [{ translateY: dot2.value }] }));
@@ -110,69 +155,6 @@ function TypingIndicator() {
   );
 }
 
-// ─── Download progress ring ──────────────────────────────────────
-function DownloadProgress({ progress }: { progress: number }) {
-  const pct = Math.round(progress * 100);
-  return (
-    <Animated.View entering={FadeIn.duration(200)} className="items-center py-8">
-      {/* Circular progress indicator */}
-      <View className="w-28 h-28 rounded-full border-[6px] border-[#efe9e1] items-center justify-center mb-4"
-        style={{
-          borderColor: pct > 0 ? '#566434' : '#efe9e1',
-          borderTopColor: '#efe9e1',
-        }}
-      >
-        <View className="w-[100px] h-[100px] rounded-full bg-[#eef1e4] items-center justify-center">
-          <Text className="font-jakarta text-[28px] font-bold text-[#566434]">
-            {pct}%
-          </Text>
-        </View>
-      </View>
-      <Text className="font-jakarta text-[14px] font-semibold text-[#27170c]">
-        Downloading model…
-      </Text>
-      <Text className="font-jakarta text-[12px] text-[#a89a8b] mt-1">
-        This may take a few minutes on first use
-      </Text>
-    </Animated.View>
-  );
-}
-
-// ─── Loading / Initializing state ────────────────────────────────
-function LoadingState() {
-  const pulse = useSharedValue(1);
-
-  useEffect(() => {
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(0.5, { duration: 800, easing: Easing.inOut(Easing.ease) }),
-        withTiming(1, { duration: 800, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      false
-    );
-  }, []);
-
-  const animatedStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
-
-  return (
-    <Animated.View entering={FadeIn.duration(200)} className="items-center py-10">
-      <Animated.View style={animatedStyle}>
-        <View className="w-16 h-16 rounded-full bg-[#eef1e4] items-center justify-center mb-4">
-          <Cpu size={28} color="#566434" />
-        </View>
-      </Animated.View>
-      <Text className="font-jakarta text-[15px] font-semibold text-[#27170c]">
-        Initializing model…
-      </Text>
-      <Text className="font-jakarta text-[12px] text-[#a89a8b] mt-1">
-        Loading into memory
-      </Text>
-    </Animated.View>
-  );
-}
-
-// ─── Error state ─────────────────────────────────────────────────
 function ErrorState({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
     <Animated.View entering={FadeIn.duration(200)} className="items-center py-10 px-6">
@@ -196,7 +178,6 @@ function ErrorState({ error, onRetry }: { error: string; onRetry: () => void }) 
   );
 }
 
-// ─── Model Card ──────────────────────────────────────────────────
 function ModelCard({
   model,
   isSelected,
@@ -241,7 +222,8 @@ function ModelCard({
             <View className="flex-row items-center gap-1 mt-1">
               <AlertCircle size={12} color="#dc2626" />
               <Text className="font-jakarta text-[11px] font-semibold text-[#dc2626]">
-                Requires {Math.round(model.minMemoryMB / 1024)}GB RAM (Device has {Math.round(deviceMemoryMB / 1024)}GB)
+                Requires {Math.round(model.minMemoryMB / 1024)}GB RAM (Device has{' '}
+                {Math.round(deviceMemoryMB / 1024)}GB)
               </Text>
             </View>
           ) : (
@@ -318,12 +300,11 @@ function ModelCard({
   );
 }
 
-// ─── Model Download Catalog ──────────────────────────────────────
 function ModelDownloadCatalog({
-  onStartDownload,
+  onStartChat,
   onOpenDemo,
 }: {
-  onStartDownload: (modelId: string) => void;
+  onStartChat: (mode: AIMode, modelId?: string) => void;
   onOpenDemo?: () => void;
 }) {
   const {
@@ -334,9 +315,38 @@ function ModelDownloadCatalog({
     totalAiStorageUsed,
     deleteModel,
   } = useModelStore();
+  const runtime = useAIRuntimeStatus();
 
-  const selectedModel = AVAILABLE_MODELS.find((m) => m.id === selectedModelId) ?? AVAILABLE_MODELS[0];
+  const [byokInput, setByokInput] = useState('');
+  const [isSavingKey, setIsSavingKey] = useState(false);
+
+  const selectedModel =
+    AVAILABLE_MODELS.find((m) => m.id === selectedModelId) ?? AVAILABLE_MODELS[0];
   const isSelectedInstalled = installedModelIds.includes(selectedModelId);
+
+  const handleSelectMode = async (mode: AIMode) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await aiRouter.setMode(mode);
+  };
+
+  const handleSaveByokKey = async () => {
+    const trimmed = byokInput.trim();
+    if (!trimmed) return;
+    setIsSavingKey(true);
+    try {
+      await saveByokKey(trimmed);
+      await aiRouter.setMode('cloud_byok');
+      setByokInput('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } finally {
+      setIsSavingKey(false);
+    }
+  };
+
+  const handleRemoveByokKey = async () => {
+    await removeByokKey();
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
 
   const handleDelete = (model: AvailableModel) => {
     Alert.alert(
@@ -361,11 +371,12 @@ function ModelDownloadCatalog({
   };
 
   return (
-    <ScrollView
-      className="flex-1"
-      contentContainerStyle={{ paddingBottom: 120, paddingHorizontal: 20 }}
-      showsVerticalScrollIndicator={false}
-    >
+    <View className="flex-1">
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ paddingBottom: 32, paddingHorizontal: 20 }}
+        showsVerticalScrollIndicator={false}
+      >
       {/* Hero Section */}
       <Animated.View entering={FadeInDown.duration(400)} className="items-center pt-8 pb-5">
         <View
@@ -385,7 +396,7 @@ function ModelDownloadCatalog({
         </Text>
         <Text className="font-jakarta text-[14px] text-[#8c7c6c] text-center mt-2 leading-relaxed px-4">
           Your personal, empathetic journaling friend.{'\n'}
-          Choose a companion to get started.
+          Run offline on your phone or connect Cloud / BYOK instantly.
         </Text>
 
         {onOpenDemo && (
@@ -405,103 +416,244 @@ function ModelDownloadCatalog({
         )}
       </Animated.View>
 
-      {/* Storage Management Bar */}
-      <Animated.View
-        entering={FadeInDown.delay(80)}
-        className="mb-5 bg-white border border-[#ece5db] rounded-[20px] p-4 flex-row items-center justify-between shadow-sm"
-      >
-        <View className="flex-row items-center gap-3">
-          <View className="w-10 h-10 rounded-full bg-[#f4f2ed] items-center justify-center">
-            <Cpu size={20} color="#566434" />
-          </View>
-          <View>
-            <Text className="font-jakarta text-[13px] font-bold text-[#27170c]">
-              On-Device AI Storage
-            </Text>
-            <Text className="font-jakarta text-[11px] text-[#8c7c6c] mt-0.5">
-              {installedModelIds.length === 0
-                ? 'No models installed on device'
-                : `${installedModelIds.length} companion${installedModelIds.length > 1 ? 's' : ''} installed`}
-            </Text>
-          </View>
-        </View>
-        <View className="bg-[#eef1e4] px-3 py-1.5 rounded-full border border-[#d8e0be]">
-          <Text className="font-jakarta text-[12px] font-bold text-[#566434]">
-            {totalAiStorageUsed}
-          </Text>
-        </View>
-      </Animated.View>
-
-      {/* Feature Pills */}
-      <Animated.View entering={FadeInDown.delay(120)} className="flex-row justify-center gap-2 mb-6">
-        {[
-          { icon: Star, label: 'Empathetic' },
-          { icon: Shield, label: '100% Private' },
-          { icon: Sparkles, label: 'Always Offline' },
-        ].map(({ icon: Icon, label }) => (
-          <View
-            key={label}
-            className="flex-row items-center gap-1.5 bg-[#f0eee9] px-3 py-1.5 rounded-full border border-[#e4e2dd]"
-          >
-            <Icon size={12} color="#566434" />
-            <Text className="font-jakarta text-[11px] font-semibold text-[#566434]">{label}</Text>
-          </View>
-        ))}
-      </Animated.View>
-
-      {/* Model Cards */}
-      <Animated.View entering={FadeInDown.delay(200)}>
-        <Text className="font-jakarta text-[12px] font-bold tracking-wider text-[#a89a8b] uppercase mb-3 px-1">
-          Choose Your Companion
+      {/* AI Connection Mode Switcher */}
+      <Animated.View entering={FadeInDown.delay(60)} className="mb-5">
+        <Text className="font-jakarta text-[12px] font-bold tracking-wider text-[#a89a8b] uppercase mb-2.5 px-1">
+          AI Connection Mode
         </Text>
-
-        {AVAILABLE_MODELS.map((model) => (
-          <ModelCard
-            key={model.id}
-            model={model}
-            isSelected={selectedModelId === model.id}
-            isInstalled={installedModelIds.includes(model.id)}
-            installedSize={modelDiskSizes[model.id]}
-            onSelect={() => selectModel(model.id)}
-            onDelete={() => handleDelete(model)}
-          />
-        ))}
+        <View className="flex-row gap-2">
+          {AI_MODE_OPTIONS.map(({ id, label, subtitle, Icon }) => {
+            const active = runtime.mode === id;
+            return (
+              <TouchableOpacity
+                key={id}
+                activeOpacity={0.85}
+                onPress={() => void handleSelectMode(id)}
+                className={`flex-1 rounded-[18px] p-3 border-2 ${
+                  active
+                    ? 'border-[#566434] bg-[#eef1e4]'
+                    : 'border-[#ece5db] bg-white'
+                }`}
+              >
+                <View className="flex-row items-center gap-1.5 mb-1">
+                  <Icon size={14} color={active ? '#566434' : '#8c7c6c'} />
+                  <Text
+                    className={`font-jakarta text-[12px] font-bold ${
+                      active ? 'text-[#27170c]' : 'text-[#6b5d51]'
+                    }`}
+                  >
+                    {label}
+                  </Text>
+                </View>
+                <Text className="font-jakarta text-[10px] text-[#8c7c6c]" numberOfLines={1}>
+                  {subtitle}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </Animated.View>
 
-      {/* Selected Model CTA */}
-      {selectedModelId && (
-        <Animated.View entering={FadeInUp.duration(300)} className="mt-4">
+      {/* BYOK Instant Panel */}
+      {runtime.mode === 'cloud_byok' && (
+        <Animated.View
+          entering={FadeInDown.duration(250)}
+          className="mb-5 bg-white border border-[#ece5db] rounded-[24px] p-5"
+        >
+          <View className="flex-row items-center gap-2 mb-2">
+            <Zap size={16} color="#566434" />
+            <Text className="font-playfair text-[18px] font-bold text-[#27170c]">
+              Instant BYOK (Gemini Key)
+            </Text>
+          </View>
+          <Text className="font-jakarta text-[12.5px] text-[#6b5d51] leading-relaxed mb-4">
+            Paste your own Gemini API key. Saved securely on your phone with zero 1 GB model downloads and instant chat startup.
+          </Text>
+
+          {runtime.hasByokKey ? (
+            <View>
+              <View className="flex-row items-center justify-between bg-[#eef1e4] border border-[#d8e0be] rounded-[16px] px-4 py-3 mb-4">
+                <View className="flex-row items-center gap-2">
+                  <Check size={15} color="#3d6b2c" />
+                  <Text className="font-jakarta text-[12.5px] font-bold text-[#3d6b2c]">
+                    Personal API key saved & ready
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => void handleRemoveByokKey()}>
+                  <Text className="font-jakarta text-[12px] font-bold text-[#dc2626]">
+                    Remove
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => onStartChat('cloud_byok')}
+                className="w-full py-4 rounded-[22px] bg-[#27170c] items-center justify-center flex-row gap-2 shadow-md"
+              >
+                <Zap size={18} color="#fbf9f4" />
+                <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
+                  Open Chat Instantly
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View className="gap-3">
+              <TextInput
+                value={byokInput}
+                onChangeText={setByokInput}
+                placeholder="Paste your Gemini API key (AIza...)"
+                placeholderTextColor="#b3a598"
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="bg-[#fbf9f4] border border-[#e4e2dd] rounded-[16px] px-4 py-3 font-jakarta text-[13px] text-[#27170c]"
+              />
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={!byokInput.trim() || isSavingKey}
+                onPress={() => void handleSaveByokKey()}
+                className={`w-full py-3.5 rounded-[18px] items-center justify-center ${
+                  byokInput.trim() ? 'bg-[#566434]' : 'bg-[#d8d3ca]'
+                }`}
+              >
+                <Text className="font-jakarta text-[14px] font-bold text-white">
+                  {isSavingKey ? 'Saving Key…' : 'Save Key & Enable Instant AI'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </Animated.View>
+      )}
+
+      {/* Managed Cloud Panel */}
+      {runtime.mode === 'cloud_managed' && (
+        <Animated.View
+          entering={FadeInDown.duration(250)}
+          className="mb-5 bg-white border border-[#ece5db] rounded-[24px] p-5"
+        >
+          <View className="flex-row items-center gap-2 mb-2">
+            <Cloud size={16} color="#566434" />
+            <Text className="font-playfair text-[18px] font-bold text-[#27170c]">
+              Managed Cloud AI
+            </Text>
+          </View>
+          <Text className="font-jakarta text-[12.5px] text-[#6b5d51] leading-relaxed mb-4">
+            Opens immediately with no local model download. Uses Nimo&apos;s cloud proxy once enabled for your account.
+          </Text>
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => {
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              onStartDownload(selectedModelId);
-            }}
+            onPress={() => onStartChat('cloud_managed')}
             className="w-full py-4 rounded-[22px] bg-[#27170c] items-center justify-center flex-row gap-2 shadow-md"
           >
-            {isSelectedInstalled ? (
-              <>
-                <Bot size={18} color="#fbf9f4" />
-                <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
-                  Chat with {selectedModel.characterName.split(' - ')[0]}
-                </Text>
-              </>
-            ) : (
-              <>
-                <Download size={18} color="#fbf9f4" />
-                <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
-                  Download & Chat ({selectedModel.sizeLabel})
-                </Text>
-              </>
-            )}
+            <Cloud size={18} color="#fbf9f4" />
+            <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
+              Open Cloud Chat
+            </Text>
           </TouchableOpacity>
-
-          <Text className="font-jakarta text-[11px] text-[#a89a8b] text-center mt-2">
-            {isSelectedInstalled
-              ? 'Model is ready on your device. Zero cloud latency.'
-              : 'Your companion will live securely and privately on your device.'}
-          </Text>
         </Animated.View>
+      )}
+
+      {/* On-Device Model Catalog */}
+      {runtime.mode === 'on_device' && (
+        <>
+          <Animated.View
+            entering={FadeInDown.delay(80)}
+            className="mb-5 bg-white border border-[#ece5db] rounded-[20px] p-4 flex-row items-center justify-between shadow-sm"
+          >
+            <View className="flex-row items-center gap-3">
+              <View className="w-10 h-10 rounded-full bg-[#f4f2ed] items-center justify-center">
+                <Cpu size={20} color="#566434" />
+              </View>
+              <View>
+                <Text className="font-jakarta text-[13px] font-bold text-[#27170c]">
+                  On-Device AI Storage
+                </Text>
+                <Text className="font-jakarta text-[11px] text-[#8c7c6c] mt-0.5">
+                  {installedModelIds.length === 0
+                    ? 'No models installed on device'
+                    : `${installedModelIds.length} companion${installedModelIds.length > 1 ? 's' : ''} installed`}
+                </Text>
+              </View>
+            </View>
+            <View className="bg-[#eef1e4] px-3 py-1.5 rounded-full border border-[#d8e0be]">
+              <Text className="font-jakarta text-[12px] font-bold text-[#566434]">
+                {totalAiStorageUsed}
+              </Text>
+            </View>
+          </Animated.View>
+
+          <Animated.View entering={FadeInDown.delay(120)} className="flex-row justify-center gap-2 mb-6">
+            {[
+              { icon: Star, label: 'Empathetic' },
+              { icon: Shield, label: '100% Private' },
+              { icon: Sparkles, label: 'Always Offline' },
+            ].map(({ icon: Icon, label }) => (
+              <View
+                key={label}
+                className="flex-row items-center gap-1.5 bg-[#f0eee9] px-3 py-1.5 rounded-full border border-[#e4e2dd]"
+              >
+                <Icon size={12} color="#566434" />
+                <Text className="font-jakarta text-[11px] font-semibold text-[#566434]">
+                  {label}
+                </Text>
+              </View>
+            ))}
+          </Animated.View>
+
+          <Animated.View entering={FadeInDown.delay(200)}>
+            <Text className="font-jakarta text-[12px] font-bold tracking-wider text-[#a89a8b] uppercase mb-3 px-1">
+              Choose Your Companion
+            </Text>
+
+            {AVAILABLE_MODELS.map((model) => (
+              <ModelCard
+                key={model.id}
+                model={model}
+                isSelected={selectedModelId === model.id}
+                isInstalled={installedModelIds.includes(model.id)}
+                installedSize={modelDiskSizes[model.id]}
+                onSelect={() => selectModel(model.id)}
+                onDelete={() => handleDelete(model)}
+              />
+            ))}
+          </Animated.View>
+
+          {selectedModelId && (
+            <Animated.View entering={FadeInUp.duration(300)} className="mt-4">
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                  onStartChat('on_device', selectedModelId);
+                }}
+                className="w-full py-4 rounded-[22px] bg-[#27170c] items-center justify-center flex-row gap-2 shadow-md"
+              >
+                {isSelectedInstalled ? (
+                  <>
+                    <Bot size={18} color="#fbf9f4" />
+                    <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
+                      Chat with {selectedModel.characterName.split(' - ')[0]}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Download size={18} color="#fbf9f4" />
+                    <Text className="font-jakarta text-[15px] font-bold text-[#fbf9f4]">
+                      Download & Chat ({selectedModel.sizeLabel})
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <Text className="font-jakarta text-[11px] text-[#a89a8b] text-center mt-2">
+                {isSelectedInstalled
+                  ? 'Model is ready on your device. Zero cloud latency.'
+                  : 'Your companion will live securely and privately on your device.'}
+              </Text>
+            </Animated.View>
+          )}
+        </>
       )}
 
       {/* Info Note */}
@@ -510,22 +662,23 @@ function ModelDownloadCatalog({
         className="mt-6 bg-[#f7ede2] rounded-[20px] p-4 border border-[#f0e0cc]"
       >
         <Text className="font-jakarta text-[12px] font-semibold text-[#b5651d] mb-1">
-          💡 Complete Privacy & Storage Control
+          💡 Complete Privacy & Speed Choice
         </Text>
         <Text className="font-jakarta text-[12px] text-[#8a6d4a] leading-relaxed">
-          Nimo Companions run locally on ExecuTorch. You can switch models or delete them anytime to reclaim storage space without losing your journals.
+          On-Device companions stay 100% offline. Switching to BYOK or Cloud AI skips local downloads and opens chat immediately.
         </Text>
       </Animated.View>
-    </ScrollView>
+      </ScrollView>
+
+      <AdBanner bottomSpacer={22} />
+    </View>
   );
 }
 
-// ─── System Prompt Builder ─────────────────────────────────────────
 function buildSystemPrompt(model: AvailableModel, userName: string): string {
-  return `You are ${model.name}, a mindful journaling companion for ${userName}. Reply in 1 to 2 warm, concise sentences. Never simulate the user or continue conversation on your own. Stop immediately when your response is complete.`;
+  return `You are ${model.name}, a mindful journaling companion for ${userName}. ${model.personaSummary} Reply in 1 to 2 warm, concise sentences. Never simulate the user or continue conversation on your own. Stop immediately when your response is complete.`;
 }
 
-// ─── Chat message bubble ─────────────────────────────────────────
 function MessageBubble({
   role,
   content,
@@ -550,14 +703,16 @@ function MessageBubble({
         </View>
       )}
       <View
-        className={`px-4 py-3 ${isUser
-          ? 'bg-[#27170c] rounded-[20px] rounded-br-[6px]'
-          : 'bg-white border border-[#efe9e1] rounded-[20px] rounded-bl-[6px]'
-          }`}
+        className={`px-4 py-3 ${
+          isUser
+            ? 'bg-[#27170c] rounded-[20px] rounded-br-[6px]'
+            : 'bg-white border border-[#efe9e1] rounded-[20px] rounded-bl-[6px]'
+        }`}
       >
         <Text
-          className={`font-jakarta text-[14px] leading-relaxed ${isUser ? 'text-[#fbf9f4]' : 'text-[#27170c]'
-            }`}
+          className={`font-jakarta text-[14px] leading-relaxed ${
+            isUser ? 'text-[#fbf9f4]' : 'text-[#27170c]'
+          }`}
         >
           {content}
         </Text>
@@ -566,7 +721,6 @@ function MessageBubble({
   );
 }
 
-// ─── Chat Interface ──────────────────────────────────────────────
 function ChatInterface({
   selectedModel,
   onBack,
@@ -576,191 +730,180 @@ function ChatInterface({
 }) {
   const router = useRouter();
   const isDemo = isDemoChatActive();
-  const [inputText, setInputText] = useState(() => (isDemo ? 'Suggest a gentle evening reflection prompt for tonight' : ''));
+  const runtime = useAIRuntimeStatus();
+
+  const [inputText, setInputText] = useState(() =>
+    isDemo ? 'Suggest a gentle evening reflection prompt for tonight' : ''
+  );
   const scrollViewRef = useRef<ScrollView>(null);
-  const [hasUserSentMessage, setHasUserSentMessage] = useState(false);
+  const [messageHistory, setMessageHistory] = useState<ChatMessageItem[]>([]);
+  const [streamingResponse, setStreamingResponse] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
   const { profile } = useProfileStore();
   const { todayTasks } = useTaskData();
+  const [demoExtraMessages, setDemoExtraMessages] = useState<ChatMessageItem[]>([]);
 
-  const [demoExtraMessages, setDemoExtraMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
-
-  const modelConfig = selectedModel.getModelConfig();
-
-  const llm = useLLM({
-    model: modelConfig,
-  });
-
-  // Track daily AI message usage
-  const [dailyAiUsage, setDailyAiUsage] = useState(() => {
-    const today = new Date().toISOString().split('T')[0];
-    const savedDate = storage.getString('ai_usage_date');
-    if (savedDate !== today) {
-      storage.set('ai_usage_date', today);
-      storage.set('ai_usage_count', 0);
-      return 0;
-    }
-    return storage.getNumber('ai_usage_count') || 0;
-  });
-
-  const incrementAiUsage = () => {
-    const today = new Date().toISOString().split('T')[0];
-    const savedDate = storage.getString('ai_usage_date');
-    let count = dailyAiUsage;
-    if (savedDate !== today) {
-      storage.set('ai_usage_date', today);
-      count = 0;
-    }
-    count += 1;
-    storage.set('ai_usage_count', count);
-    setDailyAiUsage(count);
-  };
-
-  // Configure system prompt and generation config once ready
+  // Warm up on-device model only when mode is 'on_device'. BYOK & Cloud skip this completely.
   useEffect(() => {
-    if (llm.isReady) {
-      const userName = profile.name ? profile.name.split(' ')[0] : 'friend';
-      llm.configure({
-        chatConfig: {
-          systemPrompt: buildSystemPrompt(selectedModel, userName),
-        },
-        generationConfig: {
-          temperature: selectedModel.temperature,
-          repetitionPenalty: selectedModel.repetitionPenalty,
-          topP: selectedModel.topP,
-          minP: selectedModel.minP,
-        },
-      });
+    if (!isDemo && runtime.mode === 'on_device') {
+      void aiRouter.warmupOnDevice();
     }
-  }, [llm.isReady, profile.name, selectedModel]);
-
+  }, [isDemo, runtime.mode, selectedModel.id]);
 
   // Auto-scroll on new messages
   useEffect(() => {
     if (scrollViewRef.current) {
       setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
     }
-  }, [llm.messageHistory, llm.response, llm.isGenerating, demoExtraMessages]);
+  }, [messageHistory, streamingResponse, isSending, demoExtraMessages]);
 
-  // Prevent runaway generation if model hallucinates subsequent dialogue turns
-  useEffect(() => {
-    if (llm.isGenerating && llm.response) {
-      if (/\n(?:User|Human|Assistant|\[User):/i.test(llm.response)) {
-        llm.interrupt();
-      }
+  const incrementAiUsage = useCallback(() => {
+    const today = new Date().toISOString().split('T')[0];
+    const savedDate = storage.getString('ai_usage_date');
+    let count = savedDate !== today ? 0 : storage.getNumber('ai_usage_count') || 0;
+    if (savedDate !== today) {
+      storage.set('ai_usage_date', today);
     }
-  }, [llm.isGenerating, llm.response, llm]);
+    count += 1;
+    storage.set('ai_usage_count', count);
+  }, []);
 
   const handleStop = useCallback(() => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      console.log('[Nimo AI] 🛑 Generation interrupted by user');
-      llm.interrupt();
-    } catch (e) {
-      console.warn('[Nimo AI] Failed to interrupt generation:', e);
-    }
-  }, [llm]);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    void aiRouter.interruptInteractive();
+  }, []);
 
-  const sendMessage = useCallback(async (forcedText?: string) => {
-    const text = (forcedText || inputText).trim();
-    if (!text) return;
+  const isReady = isDemo || runtime.isReady;
+  const isGenerating = isSending || runtime.isGenerating;
 
-    if (isDemo) {
+  const sendMessage = useCallback(
+    async (forcedText?: string) => {
+      const text = (forcedText || inputText).trim();
+      if (!text) return;
+
+      if (isDemo) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        setInputText('');
+        setDemoExtraMessages((prev) => [
+          ...prev,
+          { role: 'user', content: text },
+          {
+            role: 'assistant',
+            content:
+              'Thank you for sharing that reflection with me! I have saved it to your reflections. Is there anything else on your mind today?',
+          },
+        ]);
+        return;
+      }
+
+      if (isGenerating || !isReady) return;
+
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       setInputText('');
-      setDemoExtraMessages((prev) => [
-        ...prev,
-        { role: 'user', content: text },
-        {
-          role: 'assistant',
-          content:
-            'Thank you for sharing that reflection with me! I have saved it to your reflections. Is there anything else on your mind today?',
-        },
-      ]);
-      return;
-    }
+      setChatError(null);
+      setIsSending(true);
+      setStreamingResponse('');
+      incrementAiUsage();
 
-    if (llm.isGenerating || !llm.isReady) return;
+      const nextHistory: ChatMessageItem[] = [...messageHistory, { role: 'user', content: text }];
+      setMessageHistory(nextHistory);
 
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setInputText('');
-    setHasUserSentMessage(true);
-    incrementAiUsage();
+      try {
+        const userName = profile.name ? profile.name.split(' ')[0] : 'friend';
+        const systemPrompt = buildSystemPrompt(selectedModel, userName);
 
-    try {
-      const userName = profile.name ? profile.name.split(' ')[0] : 'friend';
-      const systemPrompt = buildSystemPrompt(selectedModel, userName);
+        const isGreetingOrShort =
+          text.length < 15 &&
+          /^(hi|hello|hey|good\s*(morning|afternoon|evening)|howdy|sup|what'?s\s*up|yo)\b/i.test(
+            text
+          );
 
-      // Check if message is a simple greeting where RAG memory injection is unnecessary
-      const isGreetingOrShort =
-        text.length < 15 &&
-        /^(hi|hello|hey|good\s*(morning|afternoon|evening)|howdy|sup|what'?s\s*up|yo)\b/i.test(text);
+        let finalPrompt = text;
+        if (!isGreetingOrShort) {
+          const docLimit = selectedModel.ragMomentsCount || 2;
+          const relevantDocs = await ragService.queryRelevantMoments(text, docLimit);
 
-      const shouldQueryRag = !isGreetingOrShort;
+          if (relevantDocs.length > 0) {
+            const memoriesText = relevantDocs
+              .map((doc, idx) => {
+                const meta = doc.metadata || {};
+                const emotionStr = meta.emotion ? ` (Emotion: ${meta.emotion})` : '';
+                const titleStr = meta.title ? ` [Title: ${meta.title}]` : '';
+                const dateStr = meta.createdAt ? ` [Date: ${meta.createdAt.split('T')[0]}]` : '';
+                return `${idx + 1}. "${doc.document}"${titleStr}${dateStr}${emotionStr}`;
+              })
+              .join('\n');
 
-      let finalPrompt = text;
-      let relevantDocs: any[] = [];
-      let memoriesText = '';
-
-      if (shouldQueryRag) {
-        // Query model-calibrated count of relevant moments (e.g. 2 for everyday check-ins, 4 for Liquid LFM & Llama 3B Sage)
-        const docLimit = selectedModel.ragMomentsCount || 2;
-        relevantDocs = await ragService.queryRelevantMoments(text, docLimit);
-
-        if (relevantDocs.length > 0) {
-          memoriesText = relevantDocs
-            .map((doc, idx) => {
-              const meta = doc.metadata || {};
-              const emotionStr = meta.emotion ? ` (Emotion: ${meta.emotion})` : '';
-              const titleStr = meta.title ? ` [Title: ${meta.title}]` : '';
-              const dateStr = meta.createdAt ? ` [Date: ${meta.createdAt.split('T')[0]}]` : '';
-              return `${idx + 1}. "${doc.document}"${titleStr}${dateStr}${emotionStr}`;
-            })
-            .join('\n');
-
-          finalPrompt = `Relevant past reflections:\n${memoriesText}\n\n${text}`;
+            finalPrompt = `Relevant past reflections:\n${memoriesText}\n\n${text}`;
+          }
         }
+
+        // Keep recent bounded conversation history (last 8 turns) in app state
+        const windowedPrior = messageHistory.slice(-8).map<AIMessage>((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        const messagesForRouter: AIMessage[] = [
+          { role: 'system', content: systemPrompt },
+          ...windowedPrior,
+          { role: 'user', content: finalPrompt },
+        ];
+
+        const result = await aiRouter.streamText(
+          {
+            taskType: 'chat',
+            priority: 'interactive',
+            messages: messagesForRouter,
+          },
+          {
+            onToken: (_token, accumulated) => {
+              setStreamingResponse(accumulated);
+            },
+          }
+        );
+
+        const replyText = result.text.trim();
+        if (replyText) {
+          setMessageHistory((prev) => [...prev, { role: 'assistant', content: replyText }]);
+        }
+      } catch (e: any) {
+        console.warn('AI router chat error:', e);
+        setChatError(e?.message ?? 'Failed to get a response.');
+      } finally {
+        setStreamingResponse('');
+        setIsSending(false);
       }
+    },
+    [inputText, isDemo, isGenerating, isReady, messageHistory, profile.name, selectedModel, incrementAiUsage]
+  );
 
-      // Detailed payload log for developer inspection
-      console.log('══════════════════ [NIMO ON-DEVICE AI PAYLOAD] ══════════════════');
-      console.log(`🤖 Model: ${selectedModel.characterName} (ID: ${selectedModel.id})`);
-      console.log(`⚙️ Sampling: temperature=${selectedModel.temperature}, repetitionPenalty=${selectedModel.repetitionPenalty}`);
-      console.log(`📋 System Prompt (${systemPrompt.length} chars):\n${systemPrompt}`);
-      if (memoriesText) {
-        console.log(`🔍 Injected RAG Memories (${relevantDocs.length} items):\n${memoriesText}`);
-      } else {
-        console.log(`🔍 Injected RAG Memories: None (isGreetingOrShort: ${isGreetingOrShort})`);
-      }
-      console.log(`💬 User Raw Text: "${text}"`);
-      console.log(`📤 Final Prompt passed to sendMessage:\n${finalPrompt}`);
-      console.log(`📜 Message History Buffer (${llm.messageHistory.length} previous messages):\n`, JSON.stringify(llm.messageHistory, null, 2));
-      console.log('═════════════════════════════════════════════════════════════════');
-
-      await llm.sendMessage(finalPrompt);
-    } catch (e) {
-      console.warn('LLM sendMessage error:', e);
-    }
-  }, [inputText, llm, isDemo, selectedModel, profile.name]);
-
-  // Compute status
   const status: 'downloading' | 'loading' | 'ready' | 'error' = isDemo
     ? 'ready'
-    : llm.error
+    : runtime.error || chatError
       ? 'error'
-      : llm.isReady
+      : isReady
         ? 'ready'
-        : llm.downloadProgress > 0 && llm.downloadProgress < 1
+        : runtime.phase === 'downloading'
           ? 'downloading'
           : 'loading';
 
-  // ── Error state ──
-  if (llm.error && !isDemo) {
+  const headerTitle =
+    runtime.mode === 'cloud_byok'
+      ? 'Nimo · BYOK'
+      : runtime.mode === 'cloud_managed'
+        ? 'Nimo · Cloud AI'
+        : selectedModel.characterName;
+
+  if ((runtime.error || chatError) && !isDemo && messageHistory.length === 0) {
     return (
       <View className="flex-1">
-        <ChatHeader modelName={selectedModel.characterName} onBack={onBack} status="error" />
+        <ChatHeader modelName={headerTitle} onBack={onBack} status="error" mode={runtime.mode} />
         <View className="flex-1 justify-center">
           <ErrorState
-            error={llm.error.message ?? 'Unknown error occurred'}
+            error={runtime.error ?? chatError ?? 'Unknown error occurred'}
             onRetry={onBack}
           />
         </View>
@@ -768,7 +911,6 @@ function ChatInterface({
     );
   }
 
-  // ── Chat UI (renders immediately; shows status inline while initializing) ──
   return (
     <KeyboardAvoidingView
       className="flex-1"
@@ -776,10 +918,11 @@ function ChatInterface({
       keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
     >
       <ChatHeader
-        modelName={selectedModel.characterName}
+        modelName={headerTitle}
         onBack={onBack}
         status={status}
-        progress={llm.downloadProgress}
+        progress={runtime.downloadProgress}
+        mode={runtime.mode}
       />
 
       <ScrollView
@@ -789,14 +932,17 @@ function ChatInterface({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Inline Initialization / Loading Banner */}
-        {!llm.isReady && !isDemo && (
-          <Animated.View entering={FadeIn.duration(300)} className="mb-4 bg-[#eef1e4] rounded-[18px] p-3.5 border border-[#d8e0be] flex-row items-center gap-3">
+        {/* Inline Initialization Banner (only shown for On-Device downloading/loading) */}
+        {!isReady && !isDemo && runtime.mode === 'on_device' && (
+          <Animated.View
+            entering={FadeIn.duration(300)}
+            className="mb-4 bg-[#eef1e4] rounded-[18px] p-3.5 border border-[#d8e0be] flex-row items-center gap-3"
+          >
             <ActivityIndicator size="small" color="#566434" />
             <View className="flex-1">
               <Text className="font-jakarta text-[13px] font-semibold text-[#3d4822]">
                 {status === 'downloading'
-                  ? `Downloading companion (${Math.round(llm.downloadProgress * 100)}%)…`
+                  ? `Downloading companion (${Math.round(runtime.downloadProgress * 100)}%)…`
                   : `Welcoming ${selectedModel.characterName}…`}
               </Text>
               <Text className="font-jakarta text-[11px] text-[#63723c] mt-0.5">
@@ -807,19 +953,18 @@ function ChatInterface({
         )}
 
         {/* Empty state */}
-        {!isDemo && !hasUserSentMessage && llm.messageHistory.length === 0 && (
+        {!isDemo && messageHistory.length === 0 && (
           <Animated.View entering={FadeIn.duration(400)} className="items-center pt-8">
             <View className="w-16 h-16 rounded-full bg-[#eef1e4] items-center justify-center mb-4">
               <Sparkles size={28} color="#566434" />
             </View>
             <Text className="font-playfair text-[22px] font-bold text-[#27170c] text-center">
-              What's on your mind?
+              What&apos;s on your mind?
             </Text>
             <Text className="font-jakarta text-[13px] text-[#8c7c6c] text-center mt-2 leading-relaxed px-6">
               Ask Nimo to reflect on your journal, suggest prompts, or just chat about your day.
             </Text>
 
-            {/* Suggestion Chips */}
             <View className="flex-row flex-wrap justify-center gap-2 mt-6">
               {[
                 'What patterns do you see?',
@@ -830,10 +975,11 @@ function ChatInterface({
                 <TouchableOpacity
                   key={suggestion}
                   activeOpacity={0.7}
-                  disabled={!llm.isReady}
-                  onPress={() => sendMessage(suggestion)}
-                  className={`bg-white border border-[#efe9e1] rounded-full px-4 py-2.5 ${!llm.isReady ? 'opacity-50' : ''
-                    }`}
+                  disabled={!isReady}
+                  onPress={() => void sendMessage(suggestion)}
+                  className={`bg-white border border-[#efe9e1] rounded-full px-4 py-2.5 ${
+                    !isReady ? 'opacity-50' : ''
+                  }`}
                 >
                   <Text className="font-jakarta text-[12px] text-[#6b5d51]">{suggestion}</Text>
                 </TouchableOpacity>
@@ -843,60 +989,58 @@ function ChatInterface({
         )}
 
         {/* Message bubbles */}
-        {(isDemo ? [...DEMO_CHAT_MESSAGES, ...demoExtraMessages] : llm.messageHistory.filter((m) => m.role !== 'system'))
-          .map((msg, idx) => {
-            let displayContent = msg.content;
-            if (msg.role === 'user') {
-              if (displayContent.includes('\n\nUser: ')) {
-                displayContent = displayContent.split('\n\nUser: ').pop() || displayContent;
-              } else if (displayContent.includes('\n\nUser Question: ')) {
-                displayContent = displayContent.split('\n\nUser Question: ').pop() || displayContent;
-              }
-            } else if (msg.role === 'assistant') {
-              const stopMatch = displayContent.match(/\n(?:User|Human|Assistant|\[User):/i);
-              if (stopMatch && stopMatch.index !== undefined) {
-                displayContent = displayContent.substring(0, stopMatch.index).trim();
-              }
+        {(isDemo ? [...DEMO_CHAT_MESSAGES, ...demoExtraMessages] : messageHistory).map((msg, idx) => (
+          <MessageBubble
+            key={idx}
+            role={msg.role as 'user' | 'assistant'}
+            content={msg.content}
+            modelName={
+              runtime.mode === 'cloud_byok' || runtime.mode === 'cloud_managed'
+                ? 'Nimo'
+                : selectedModel.name
             }
-            return (
-              <MessageBubble
-                key={idx}
-                role={msg.role as 'user' | 'assistant'}
-                content={displayContent}
-                modelName={selectedModel.name}
-              />
-            );
-          })}
+          />
+        ))}
 
         {/* Streaming response */}
-        {!isDemo && llm.isGenerating && llm.response && (
+        {!isDemo && isGenerating && streamingResponse.length > 0 && (
           <Animated.View entering={FadeIn.duration(150)} className="self-start max-w-[85%] mb-3">
             <View className="flex-row items-center gap-1.5 mb-1">
               <View className="w-5 h-5 rounded-full bg-[#566434] items-center justify-center">
                 <Bot size={11} color="#ffffff" />
               </View>
-              <Text className="font-jakarta text-[10px] font-semibold text-[#a89a8b]">{selectedModel.name}</Text>
+              <Text className="font-jakarta text-[10px] font-semibold text-[#a89a8b]">
+                {selectedModel.name}
+              </Text>
             </View>
             <View className="bg-white border border-[#efe9e1] rounded-[20px] rounded-bl-[6px] px-4 py-3">
               <Text className="font-jakarta text-[14px] leading-relaxed text-[#27170c]">
-                {llm.response.split(/\n(?:User|Human|Assistant|\[User):/i)[0].trim()}
+                {streamingResponse}
               </Text>
             </View>
           </Animated.View>
         )}
 
         {/* Typing indicator */}
-        {!isDemo && llm.isGenerating && !llm.response && (
+        {!isDemo && isGenerating && streamingResponse.length === 0 && (
           <View className="self-start mb-3">
             <View className="flex-row items-center gap-1.5 mb-1">
               <View className="w-5 h-5 rounded-full bg-[#566434] items-center justify-center">
                 <Bot size={11} color="#ffffff" />
               </View>
-              <Text className="font-jakarta text-[10px] font-semibold text-[#a89a8b]">{selectedModel.name}</Text>
+              <Text className="font-jakarta text-[10px] font-semibold text-[#a89a8b]">
+                {selectedModel.name}
+              </Text>
             </View>
             <View className="bg-white border border-[#efe9e1] rounded-[20px] rounded-bl-[6px] px-2 py-1">
               <TypingIndicator />
             </View>
+          </View>
+        )}
+
+        {chatError && messageHistory.length > 0 && (
+          <View className="bg-[#fde8e8] border border-[#fbd0d0] rounded-[16px] px-4 py-2.5 mb-3">
+            <Text className="font-jakarta text-[12px] text-[#dc2626]">{chatError}</Text>
           </View>
         )}
       </ScrollView>
@@ -921,9 +1065,9 @@ function ChatInterface({
               placeholder={
                 isDemo
                   ? 'Message your companion...'
-                  : !llm.isReady
+                  : !isReady
                     ? `Preparing ${selectedModel.characterName}...`
-                    : llm.isGenerating
+                    : isGenerating
                       ? 'Thinking...'
                       : 'Message your companion...'
               }
@@ -931,11 +1075,11 @@ function ChatInterface({
               value={inputText}
               onChangeText={setInputText}
               multiline
-              editable={isDemo || (llm.isReady && !llm.isGenerating)}
-              onSubmitEditing={() => sendMessage()}
+              editable={isDemo || (isReady && !isGenerating)}
+              onSubmitEditing={() => void sendMessage()}
               blurOnSubmit={false}
             />
-            {llm.isGenerating && !isDemo ? (
+            {isGenerating && !isDemo ? (
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={handleStop}
@@ -947,12 +1091,16 @@ function ChatInterface({
             ) : (
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={() => sendMessage()}
-                disabled={!inputText.trim() || (!isDemo && !llm.isReady)}
-                className={`w-9 h-9 rounded-full items-center justify-center ${inputText.trim() && (isDemo || llm.isReady) ? 'bg-[#566434]' : 'bg-[#e4e2dd]'
-                  }`}
+                onPress={() => void sendMessage()}
+                disabled={!inputText.trim() || (!isDemo && !isReady)}
+                className={`w-9 h-9 rounded-full items-center justify-center ${
+                  inputText.trim() && (isDemo || isReady) ? 'bg-[#566434]' : 'bg-[#e4e2dd]'
+                }`}
               >
-                <Send size={16} color={inputText.trim() && (isDemo || llm.isReady) ? '#ffffff' : '#a89a8b'} />
+                <Send
+                  size={16}
+                  color={inputText.trim() && (isDemo || isReady) ? '#ffffff' : '#a89a8b'}
+                />
               </TouchableOpacity>
             )}
           </View>
@@ -962,22 +1110,30 @@ function ChatInterface({
   );
 }
 
-// ─── Chat Header ─────────────────────────────────────────────────
 function ChatHeader({
   modelName,
   onBack,
   status,
   progress = 0,
+  mode = 'on_device',
 }: {
   modelName: string;
   onBack: () => void;
   status: 'downloading' | 'loading' | 'ready' | 'error';
   progress?: number;
+  mode?: AIMode;
 }) {
+  const readyLabel =
+    mode === 'cloud_byok'
+      ? 'BYOK · Instant'
+      : mode === 'cloud_managed'
+        ? 'Cloud AI · Ready'
+        : 'On-device · Ready';
+
   const statusConfig = {
     downloading: { label: `Downloading (${Math.round(progress * 100)}%)…`, color: '#b5651d' },
     loading: { label: 'Loading into memory…', color: '#b5651d' },
-    ready: { label: 'On-device · Ready', color: '#566434' },
+    ready: { label: readyLabel, color: '#566434' },
     error: { label: 'Error', color: '#dc2626' },
   };
 
@@ -1023,15 +1179,12 @@ function ChatHeader({
         className="flex-row items-center gap-1.5 bg-[#f0eee9] px-3 py-1.5 rounded-full border border-[#e4e2dd]"
       >
         <Settings size={13} color="#566434" />
-        <Text className="font-jakarta text-[11px] font-bold text-[#566434]">
-          Models
-        </Text>
+        <Text className="font-jakarta text-[11px] font-bold text-[#566434]">Models</Text>
       </TouchableOpacity>
     </View>
   );
 }
 
-// ─── Main Export ──────────────────────────────────────────────────
 export function NimoAIChat() {
   const {
     selectedModelId,
@@ -1041,7 +1194,11 @@ export function NimoAIChat() {
     deactivateModel,
     refreshInstalledModels,
   } = useModelStore();
+  const runtime = useAIRuntimeStatus();
   const [isDemo, setIsDemo] = useState(isDemoChatActive());
+  const [isCloudChatOpen, setIsCloudChatOpen] = useState(
+    () => runtime.mode !== 'on_device' && runtime.isReady
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -1070,13 +1227,21 @@ export function NimoAIChat() {
     );
   }
 
-  // Show catalog if no model selected OR model not activated yet
-  if (!selectedModelId || !selectedModel || !isModelActivated) {
+  const shouldShowChat =
+    runtime.mode === 'on_device'
+      ? Boolean(selectedModelId && selectedModel && isModelActivated)
+      : isCloudChatOpen;
+
+  if (!shouldShowChat) {
     return (
       <ModelDownloadCatalog
-        onStartDownload={(modelId) => {
-          setupExecutorch();
-          activateModel(modelId);
+        onStartChat={(mode, modelId) => {
+          if (mode === 'on_device' && modelId) {
+            setupExecutorch();
+            activateModel(modelId);
+          } else {
+            setIsCloudChatOpen(true);
+          }
         }}
         onOpenDemo={() => {
           setDemoChatActive(true);
@@ -1086,12 +1251,15 @@ export function NimoAIChat() {
     );
   }
 
-  // Show chat interface (handles download → loading → chat internally)
   return (
     <ChatInterface
       selectedModel={selectedModel}
       onBack={() => {
-        deactivateModel();
+        if (runtime.mode === 'on_device') {
+          deactivateModel();
+        } else {
+          setIsCloudChatOpen(false);
+        }
       }}
     />
   );

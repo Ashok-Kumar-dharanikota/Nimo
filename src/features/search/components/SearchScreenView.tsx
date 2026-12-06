@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { FlashList } from '@shopify/flash-list';
 import { Search } from 'lucide-react-native';
+import { AdBanner } from '@/components/AdBanner';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { useSearchMoments } from '../hooks/useSearchMoments';
@@ -59,7 +60,7 @@ export function SearchScreenView() {
             numColumns={2}
             masonry={true}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: 100 }}
+            contentContainerStyle={{ paddingBottom: 32 }}
             ListEmptyComponent={
               <View className="items-center justify-center py-16 px-6">
                 <View className="w-16 h-16 rounded-full bg-[#f0eee9] items-center justify-center mb-3">
@@ -78,6 +79,8 @@ export function SearchScreenView() {
           />
         </View>
       )}
+
+      <AdBanner bottomSpacer={22} />
     </SafeAreaView>
   );
 }
